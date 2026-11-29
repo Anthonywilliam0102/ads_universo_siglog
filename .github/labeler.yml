@@ -1,0 +1,75 @@
+# Configuração oficial para actions/labeler@v5
+# Documentação: https://github.com/actions/labeler
+
+# Labels por Squad
+squad-01-wms:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-wms/**'
+
+squad-02-fleet:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-fleet/**'
+
+squad-03-track:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-track/**'
+
+squad-04-finance:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-finance/**'
+
+squad-05-people:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-people/**'
+
+squad-06-customer:
+  - changed-files:
+      - any-glob-to-any-file: 'squads/siglog-customer/**'
+
+# Labels por Camada / Artefato
+corporate:
+  - changed-files:
+      - any-glob-to-any-file: 'corporate/**'
+
+docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+          - '**/docs/**'
+
+api-contract:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/openapi.yaml'
+          - '**/openapi.yml'
+          - '**/05_api_contract.md'
+
+events:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'corporate/event_catalog.md'
+          - '**/06_events.md'
+          - '**/events/**'
+
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/Dockerfile'
+          - '**/Dockerfile.*'
+          - '**/docker-compose*.yml'
+          - '**/docker-compose*.yaml'
+          - '**/.dockerignore'
+
+observability:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/monitoring/**'
+          - '**/09_observability.md'
+          - '**/10_load_test.md'
+
+ci-cd:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/workflows/**'
+          - '.github/labeler.yml'
+          - '.github/CODEOWNERS'

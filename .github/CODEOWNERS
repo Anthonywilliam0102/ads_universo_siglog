@@ -1,0 +1,32 @@
+# =============================================================================
+# CODEOWNERS — Projeto SIG-Log (ADS 4º Período / Análise de Sistemas II)
+# =============================================================================
+
+# Governança, arquitetura corporativa e guias oficiais do repositório
+/.github/           @marcolinoee
+/corporate/         @marcolinoee
+/CONTRIBUTING.md    @marcolinoee
+/README.md          @marcolinoee
+
+# -----------------------------------------------------------------------------
+# Squads — Descomente e substitua pelos @usuarios do GitHub dos líderes/membros
+# de cada squad após a definição dos times no início do semestre.
+# -----------------------------------------------------------------------------
+
+# Squad 01 — WMS & Gestão de Estoque/CD
+# /squads/siglog-wms/       @lider-squad-01 @revisor-squad-01
+
+# Squad 02 — Gestão de Frota, Modais & Roteirização
+# /squads/siglog-fleet/     @lider-squad-02 @revisor-squad-02
+
+# Squad 03 — Rastreamento de Cargas & Telemetria IoT
+# /squads/siglog-track/     @lider-squad-03 @revisor-squad-03
+
+# Squad 04 — Gestão Financeira & Faturamento Logístico
+# /squads/siglog-finance/   @lider-squad-04 @revisor-squad-04
+
+# Squad 05 — RH, Jornada & Escalonamento
+# /squads/siglog-people/    @lider-squad-05 @revisor-squad-05
+
+# Squad 06 — CRM, SAC & Portal do Cliente
+# /squads/siglog-customer/  @lider-squad-06 @revisor-squad-06

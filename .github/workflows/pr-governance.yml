@@ -1,0 +1,272 @@
+name: PR Governance (GitFlow, Commits e Triagem)
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+    types:
+      - opened
+      - edited
+      - synchronize
+      - reopened
+
+concurrency:
+  group: pr-governance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  gitflow-policy:
+    name: gitflow-policy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validar política de branches GitFlow
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          head_ref = os.environ["HEAD_REF"]
+
+          if base_ref == "develop":
+              pattern = r"^(feature|bugfix|docs|hotfix)/[a-zA-Z0-9._/-]+$"
+              if not re.match(pattern, head_ref):
+                  print(
+                      f"::error::Política GitFlow violada: PRs para 'develop' aceitam apenas "
+                      f"branches feature/*, bugfix/*, docs/* ou hotfix/*. Branch atual: '{head_ref}'."
+                  )
+                  sys.exit(1)
+          elif base_ref == "main":
+              pattern = r"^(develop|(release|hotfix)/[a-zA-Z0-9._/-]+)$"
+              if not re.match(pattern, head_ref):
+                  print(
+                      f"::error::Política GitFlow violada: PRs para 'main' aceitam apenas "
+                      f"'develop', 'release/*' ou 'hotfix/*'. Branch atual: '{head_ref}'."
+                  )
+                  sys.exit(1)
+          else:
+              print(f"::error::Branch base não suportada pela política GitFlow: '{base_ref}'.")
+              sys.exit(1)
+
+          print(f"OK: '{head_ref}' -> '{base_ref}' está em conformidade com o GitFlow.")
+          PY
+
+  conventional-commits:
+    name: conventional-commits
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Validar título do PR e commits no padrão Conventional Commits
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pattern = /^(feat|fix|test|docs|refactor|chore|ci)(\([a-z0-9-]+\))?: .+/;
+            const pr = context.payload.pull_request;
+            const errors = [];
+
+            if (!pattern.test(pr.title || '')) {
+              errors.push(`Título do PR inválido: "${pr.title}"`);
+            }
+
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100
+            });
+
+            for (const c of commits) {
+              const subject = (c.commit.message || '').split('\n')[0].trim();
+              if (/^Merge (branch|remote-tracking branch|pull request)\b/.test(subject)) {
+                continue;
+              }
+              if (!pattern.test(subject)) {
+                errors.push(`Commit ${c.sha.slice(0, 7)} inválido: "${subject}"`);
+              }
+            }
+
+            if (errors.length > 0) {
+              core.error(
+                'Padrão obrigatório: ^(feat|fix|test|docs|refactor|chore|ci)(\\([a-z0-9-]+\\))?: .+'
+              );
+              for (const err of errors) {
+                core.error(err);
+              }
+              core.setFailed(
+                `Conventional Commits violado (${errors.length} ocorrência(s)). Consulte o comentário no PR.`
+              );
+            } else {
+              core.info(`OK: Título e ${commits.length} commit(s) seguem Conventional Commits.`);
+            }
+
+  pr-hygiene-and-labels:
+    name: pr-hygiene-and-labels
+    needs:
+      - gitflow-policy
+      - conventional-commits
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Aplicar labels automáticas por caminho
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          configuration-path: .github/labeler.yml
+
+      - name: Verificar preenchimento da descrição do PR e publicar feedback
+        uses: actions/github-script@v7
+        env:
+          GITFLOW_RESULT: ${{ needs.gitflow-policy.result }}
+          COMMITS_RESULT: ${{ needs.conventional-commits.result }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        with:
+          script: |
+            const fs = require('fs');
+            const pr = context.payload.pull_request;
+            const body = (pr.body || '').trim();
+
+            const stripComments = (txt) =>
+              txt.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+
+            let templateRaw = '';
+            try {
+              templateRaw = fs.readFileSync('.github/PULL_REQUEST_TEMPLATE.md', 'utf8');
+            } catch (_) {
+              templateRaw = '';
+            }
+
+            const cleanBody = stripComments(body);
+            const cleanTemplate = stripComments(templateRaw);
+            const hasSquadChecked = /- \[[xX]\] \*\*?Squad|- \[[xX]\] Squad|- \[[xX]\] Camada Corporativa/.test(body);
+
+            const hygieneIssues = [];
+            if (!cleanBody) {
+              hygieneIssues.push('A descrição do PR está vazia.');
+            } else {
+              if (cleanBody === cleanTemplate) {
+                hygieneIssues.push('O template do PR não foi preenchido (foi mantido intacto).');
+              }
+              if (cleanBody.length < 50) {
+                hygieneIssues.push('A descrição está muito curta após remover comentários (mínimo esperado: 50 caracteres).');
+              }
+              if (!hasSquadChecked) {
+                hygieneIssues.push('Nenhuma Squad responsável (ou Camada Corporativa) foi marcada com `[x]` na seção inicial.');
+              }
+            }
+
+            const gitflowOk = process.env.GITFLOW_RESULT === 'success';
+            const commitsOk = process.env.COMMITS_RESULT === 'success';
+            const hygieneOk = hygieneIssues.length === 0;
+
+            const icon = (ok) => (ok ? '✅ Aprovado' : '❌ Falhou');
+            const baseRef = process.env.BASE_REF;
+            const headRef = process.env.HEAD_REF;
+
+            const lines = [
+              '<!-- siglog-pr-governance -->',
+              '## 🤖 Triagem Automática — Governança SIG-Log',
+              '',
+              '| Verificação | Status |',
+              '| --- | --- |',
+              `| **GitFlow (\`gitflow-policy\`)** | ${icon(gitflowOk)} |`,
+              `| **Conventional Commits (\`conventional-commits\`)** | ${icon(commitsOk)} |`,
+              `| **Higiene da Descrição (\`pr-hygiene-and-labels\`)** | ${icon(hygieneOk)} |`,
+              ''
+            ];
+
+            if (!gitflowOk) {
+              lines.push('### 🔧 Como corrigir o GitFlow (`gitflow-policy`)');
+              if (baseRef === 'develop') {
+                lines.push(`A branch \`${headRef}\` não segue o padrão aceito para \`develop\` (\`feature/*\`, \`bugfix/*\`, \`docs/*\` ou \`hotfix/*\`).`);
+                lines.push('Crie uma nova branch correta a partir da sua branch atual e abra o PR novamente:');
+                lines.push('```bash');
+                lines.push('git checkout -b feature/squadXX-descricao-curta');
+                lines.push('git push -u origin feature/squadXX-descricao-curta');
+                lines.push('```');
+              } else {
+                lines.push(`PRs diretos para \`main\` aceitam apenas \`develop\`, \`release/*\` ou \`hotfix/*\`. Altere a branch de destino (**Base**) para \`develop\` no topo deste PR.`);
+              }
+              lines.push('');
+            }
+
+            if (!commitsOk) {
+              lines.push('### 🔧 Como corrigir Título / Commits (`conventional-commits`)');
+              lines.push('O título do PR e todos os commits devem seguir: `tipo(escopo-opcional): descrição`');
+              lines.push('- **Tipos aceitos:** `feat`, `fix`, `test`, `docs`, `refactor`, `chore`, `ci`');
+              lines.push('- **Exemplo válido:** `feat(siglog-wms): adicionar endpoint de recebimento de carga`');
+              lines.push('');
+              lines.push('Para corrigir o último commit localmente:');
+              lines.push('```bash');
+              lines.push('git commit --amend -m "feat(siglog-wms): sua mensagem no padrão"');
+              lines.push('git push --force-with-lease');
+              lines.push('```');
+              lines.push('*(Se houver mais de um commit fora do padrão, use `git rebase -i origin/develop` e escolha `reword`.)*');
+              lines.push('');
+            }
+
+            if (!hygieneOk) {
+              lines.push('### 🔧 Como corrigir a Descrição do PR');
+              for (const issue of hygieneIssues) {
+                lines.push(`- ${issue}`);
+              }
+              lines.push('Clique em **Edit** no topo direito da descrição do PR, marque sua squad com `[x]`, preencha problema/solução/evidências e marque os itens da DoD.');
+              lines.push('');
+            }
+
+            if (gitflowOk && commitsOk && hygieneOk) {
+              lines.push('🎉 **Tudo certo na governança inicial!**');
+              lines.push('- Lembre-se de solicitar revisão (**Reviewers**) de pelo menos **1 colega** da sua squad antes do merge (DOD-09).');
+            }
+
+            const marker = '<!-- siglog-pr-governance -->';
+            const commentBody = lines.join('\n');
+
+            if (pr.head.repo && pr.head.repo.full_name === context.payload.repository.full_name) {
+              const existingComments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                per_page: 100
+              });
+              const botComment = existingComments.find((c) => (c.body || '').includes(marker));
+              if (botComment) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: botComment.id,
+                  body: commentBody
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body: commentBody
+                });
+              }
+            } else {
+              core.info('PR originado de fork: comentário automático ignorado por restrição de permissão do GITHUB_TOKEN.');
+            }
+
+            if (!hygieneOk) {
+              core.setFailed(`Descrição do PR incompleta: ${hygieneIssues.join(' ')}`);
+            }

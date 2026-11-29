@@ -1,0 +1,242 @@
+name: CI Docs, OpenAPI & Event Contracts
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+    paths:
+      - '**/*.md'
+      - '**/*.yaml'
+      - '**/*.yml'
+      - '**/*.json'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '**/*.md'
+      - '**/*.yaml'
+      - '**/*.yml'
+      - '**/*.json'
+
+concurrency:
+  group: ci-docs-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-yaml-and-json:
+    name: validate-yaml-and-json
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar PyYAML
+        run: pip install --no-cache-dir pyyaml
+
+      - name: Validar sintaxe de arquivos YAML e JSON alterados
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+          import yaml
+
+          event_name = os.environ["EVENT_NAME"]
+          base_ref = os.environ.get("BASE_REF", "")
+          before_sha = os.environ.get("BEFORE_SHA", "")
+          current_sha = os.environ["CURRENT_SHA"]
+
+          if event_name == "pull_request" and base_ref:
+              diff_range = f"origin/{base_ref}...HEAD"
+              cmd = ["git", "diff", "--name-only", "--diff-filter=ACMR", diff_range]
+          elif before_sha and before_sha != "0" * 40:
+              diff_range = f"{before_sha}..{current_sha}"
+              cmd = ["git", "diff", "--name-only", "--diff-filter=ACMR", diff_range]
+          else:
+              cmd = ["git", "ls-files"]
+
+          out = subprocess.check_output(cmd, text=True)
+          files = [f.strip() for f in out.splitlines() if f.strip()]
+          targets = [f for f in files if f.endswith((".yaml", ".yml", ".json")) and Path(f).is_file()]
+
+          if not targets:
+              print("Nenhum arquivo YAML/JSON alterado encontrado para validação.")
+              sys.exit(0)
+
+          errors = []
+          for f in targets:
+              path = Path(f)
+              try:
+                  text = path.read_text(encoding="utf-8")
+                  if f.endswith(".json"):
+                      json.loads(text)
+                  else:
+                      list(yaml.safe_load_all(text))
+                  print(f"PASS: {f}")
+              except Exception as exc:
+                  errors.append(f"{f}: {exc}")
+
+          if errors:
+              for e in errors:
+                  print(f"::error::Erro de sintaxe em {e}")
+              sys.exit(1)
+          PY
+
+  validate-openapi:
+    name: validate-openapi
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validar contratos OpenAPI 3.0
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          specs = sorted(
+              [p for p in Path(".").rglob("openapi.y*ml") if p.name in ("openapi.yaml", "openapi.yml")]
+          )
+          if not specs:
+              print("INFO: Nenhum arquivo openapi.yaml/openapi.yml encontrado ainda. Etapa ignorada com sucesso.")
+              sys.exit(0)
+
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-cache-dir", "openapi-spec-validator", "pyyaml"])
+
+          import yaml
+          from openapi_spec_validator import validate
+
+          errors = []
+          for spec_path in specs:
+              try:
+                  data = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+                  if not isinstance(data, dict):
+                      raise ValueError("Documento OpenAPI deve ser um objeto YAML.")
+                  version = str(data.get("openapi", ""))
+                  if not version.startswith("3.0"):
+                      raise ValueError(f"Versão OpenAPI deve iniciar com '3.0' (encontrado: '{version}').")
+                  validate(data)
+                  print(f"PASS OpenAPI 3.0: {spec_path}")
+              except Exception as exc:
+                  errors.append(f"{spec_path}: {exc}")
+
+          if errors:
+              for err in errors:
+                  print(f"::error::Contrato OpenAPI inválido em {err}")
+              sys.exit(1)
+          PY
+
+  validate-event-contracts:
+    name: validate-event-contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validar contrato mínimo JSON de eventos corporativos
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          REQUIRED_KEYS = {"eventType", "version", "eventId", "occurredAt", "producer", "payload"}
+          HINT_KEYS = {"eventType", "eventId", "occurredAt", "producer"}
+          IGNORED_JSON = {"package.json", "package-lock.json", "tsconfig.json"}
+
+          def validate_envelope(obj, source):
+              if not isinstance(obj, dict):
+                  return [f"{source}: evento deve ser um objeto JSON."]
+              errs = []
+              missing = sorted(REQUIRED_KEYS - set(obj.keys()))
+              if missing:
+                  errs.append(f"{source}: chaves obrigatórias ausentes: {', '.join(missing)}")
+              for k in ("eventType", "version", "eventId", "occurredAt", "producer"):
+                  if k in obj and (not isinstance(obj[k], str) or not obj[k].strip()):
+                      errs.append(f"{source}: campo '{k}' deve ser string não vazia.")
+              if "payload" in obj and not isinstance(obj["payload"], dict):
+                  errs.append(f"{source}: campo 'payload' deve ser um objeto JSON.")
+              return errs
+
+          all_errors = []
+          checked = 0
+
+          # 1. Arquivos .json em corporate/ e **/docs/
+          json_candidates = []
+          for base in [Path("corporate"), *Path("squads").glob("*/docs")]:
+              if base.exists():
+                  json_candidates.extend(sorted(base.rglob("*.json")))
+
+          for jf in json_candidates:
+              if jf.name in IGNORED_JSON:
+                  continue
+              try:
+                  data = json.loads(jf.read_text(encoding="utf-8"))
+                  checked += 1
+                  all_errors.extend(validate_envelope(data, str(jf)))
+              except Exception as exc:
+                  all_errors.append(f"{jf}: JSON inválido ({exc})")
+
+          # 2. Blocos ```json em corporate/event_catalog.md e **/docs/06_events.md
+          md_candidates = []
+          if Path("corporate/event_catalog.md").is_file():
+              md_candidates.append(Path("corporate/event_catalog.md"))
+          md_candidates.extend(sorted(Path("squads").glob("*/docs/06_events.md")))
+
+          fence_re = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
+          for md in md_candidates:
+              text = md.read_text(encoding="utf-8")
+              for idx, match in enumerate(fence_re.finditer(text), start=1):
+                  raw = match.group(1).strip()
+                  try:
+                      data = json.loads(raw)
+                  except Exception as exc:
+                      all_errors.append(f"{md} (bloco json #{idx}): JSON inválido ({exc})")
+                      continue
+                  if isinstance(data, dict) and (set(data.keys()) & HINT_KEYS):
+                      checked += 1
+                      all_errors.extend(validate_envelope(data, f"{md} (bloco json #{idx})"))
+
+          if checked == 0 and not all_errors:
+              print("INFO: Nenhum exemplo JSON de evento encontrado para validação.")
+              sys.exit(0)
+
+          if all_errors:
+              for err in all_errors:
+                  print(f"::error::{err}")
+              sys.exit(1)
+
+          print(f"PASS: {checked} exemplo(s) de evento validado(s) com o contrato mínimo corporativo.")
+          PY

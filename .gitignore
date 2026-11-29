@@ -1,0 +1,86 @@
+# =============================================================================
+# SIG-Log — .gitignore corporativo
+# Bloqueia segredos, artefatos Python, caches de teste, logs e arquivos de IDE
+# =============================================================================
+
+# Variáveis de ambiente e segredos (ZERO SEGREDOS NO REPOSITÓRIO)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+
+# Python bytecode e build
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+
+# Ambientes virtuais
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Testes, cobertura e linters
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+nosetests.xml
+*.cover
+*.py,cover
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.tox/
+.nox/
+
+# Bancos locais e logs
+*.log
+*.sqlite
+*.sqlite3
+*.db
+logs/
+
+# Docker / volumes locais
+*.pid
+*.seed
+
+# Node / ferramentas auxiliares
+node_modules/
+npm-debug.log*
+
+# Sistemas operacionais e IDEs
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
